@@ -83,6 +83,25 @@ headers_install()
 	set -x
 	(cd ${OUT_DIR} && \
 	${MAKE_PATH}make HOSTCFLAGS="${TARGET_INCLUDES}" HOSTLDFLAGS="${TARGET_LINCLUDES}" ARCH=${ARCH} ${real_cc} O=${OUT_DIR} ${CC_ARG} ${MAKE_ARGS} headers_install)
+	# Avoid shadowing bionic UAPI headers (e.g. asm-generic/signal.h) while keeping QCOM-extended UAPI headers
+	if [ -d "${ROOT_DIR}/bionic/libc/kernel/uapi" ] && [ -d "${KERNEL_HEADERS_INSTALL}/include" ]; then
+		rm -rf "${KERNEL_HEADERS_INSTALL}/include/asm" "${KERNEL_HEADERS_INSTALL}/include/asm-generic"
+		(cd "${KERNEL_HEADERS_INSTALL}/include" && find . -type f -name '*.h' | while read -r h; do
+			rel="${h#./}"
+			case "${rel}" in
+				drm/drm.h|drm/drm_mode.h|drm/drm_fourcc.h|drm/msm_drm.h|linux/ion.h|linux/videodev2.h|linux/v4l2-controls.h|sound/compress_params.h|sound/compress_offload.h)
+					continue ;;
+			esac
+			if [ -f "${ROOT_DIR}/bionic/libc/kernel/uapi/${rel}" ]; then
+				rm -f "${h}"
+			fi
+		done)
+	fi
+	# Export techpack audio UAPI headers where QCOM audio HALs look for them
+	if [ -d "${KERNEL_HEADERS_INSTALL}/audio/include/uapi" ]; then
+		mkdir -p "${KERNEL_HEADERS_INSTALL}/techpack/audio/include"
+		cp -rf "${KERNEL_HEADERS_INSTALL}/audio/include/uapi/." "${KERNEL_HEADERS_INSTALL}/techpack/audio/include/"
+	fi
 	set +x
 }
 
@@ -415,7 +434,9 @@ if [ "${HEADERS_INSTALL}" -ne "0" ]; then
 	headers_install
 else
 	make_defconfig
-	headers_install
+	if [ ! -d "${KERNEL_HEADERS_INSTALL}/include" ]; then
+		headers_install
+	fi
 	build_kernel
 	if ${HAS_MODULES}; then
 		modules_install
